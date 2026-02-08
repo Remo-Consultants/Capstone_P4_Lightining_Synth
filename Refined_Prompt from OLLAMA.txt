@@ -1,0 +1,944 @@
+# Synthetic‑Data‑Generator for the “lightning” LLM
+You are the sole architect & developer. Produce a **complete, production‑ready Python package** (named `lightning_synth`) that fulfills the specifications below.  
+The solution must:
+
+1. **Generate synthetic text** (Chain‑of‑Thought style) for the following languages:  
+   `en, hi, ta, te, kn, bn, pa, mr, ml, ur, as, gu, rj` (12 Indic + English).
+
+2. **Support four model‑size tiers**: `1B, 3B, 8B, 70B`.  
+   For each tier, honour a **token‑length distribution** (in tokens) when producing a *single record* (the record is a single COT paragraph). Use the **second table** (the one with decimal fractions) as the source of truth.
+
+   Example format (YAML) you must embed as `config/token_distribution.yml`:
+   ```yaml
+   1B:
+     1024: 0.25
+     2048: 0.30
+     4096: 0.45
+   3B:
+     1024: 0.15
+     2048: 0.25
+     4096: 0.50
+     8192: 0.10
+   8B:
+     1024: 0.10
+     2048: 0.15
+     4096: 0.55
+     8192: 0.20
+   70B:
+     2048: 0.05
+     4096: 0.45
+     8192: 0.30
+     16384: 0.15
+     32768: 0.05
+   ```
+
+3. **Allow the user to request any quantity** of rows (e.g. 30 B) **per tier** via CLI.  
+   The CLI must accept:
+   - `--model-size {1B,3B,8B,70B}`
+   - `--rows <int>`
+   - `--output-dir <path>`
+   - `--format {parquet,dolma,csv}` (default: parquet)
+   - `--seed <int>` (optional, deterministic random seed)
+   - `--max-concurrent <int>` (max worker processes; default = number of CPU cores)
+
+4. **Data schema** (`lightning_synth/schema.py`): each row is a **record** with columns:
+   - `id` (UUID4)
+   - `model_size` (string)
+   - `language` (ISO‑639‑1 code)
+   - `domain` (one of the domain categories defined below)
+   - `cot_id` (e.g., `FND-LEX-HI`, `RSN-MATH-ADV`, `GEN-SUMM`, …)
+   - `cot_style` (string, taken from the tables)
+   - `text` (the generated COT paragraph)
+   - `token_len` (int)
+   - `source` (literal `"synthetic"` or `"seeded"` – you may later seed from external corpora)
+   - `license` (string – placeholder `CC‑BY‑4.0` for now)
+   - `timestamp` (UTC ISO‑8601 when generated)
+
+5. **Domain / Layer taxonomy** – embed the four markdown tables (Foundation, Reasoning, Generation, Applied) as **YAML** in `config/layers.yml`. The generator must be able to pick a random `cot_id` from the union of all layers, weighted **uniformly** (unless overridden later).
+
+6. **Generation backend** – you may use any of:
+   - OpenAI `gpt‑4o‑mini` (or Azure/Open‑source equivalent) via its API.
+   - A local HuggingFace model (e.g., `mistralai/Mistral‑7B‑Instruct-v0.3`).
+   - **Your code should be abstracted** behind an interface `GeneratorBackend` (file `backend/__init__.py`). Provide two concrete implementations:
+     1. `OpenAIBridge` (calls `openai.ChatCompletion.create`).
+     2. `HFBridge` (uses `transformers.pipeline("text-generation")`).
+
+   The CLI flag `--backend {openai,hf}` selects which implementation to use.
+
+7. **Chunked streaming & checkpointing** – the generator must write data **incrementally** after every N records (default N = 50). Use Apache Arrow's `pyarrow.parquet.ParquetWriter` or Dolma’s writer (`dolma.writer`). The writer must:
+   - Append to the same file safely across processes.
+   - Record a **manifest** (`output_dir/manifest.json`) listing each part file, its row‑count, and its checksum.
+
+8. **Benchmarks & evaluation hooks** – create a stub module `benchmarks/__init__.py` exposing a function `evaluate(dataset_path: Path) -> dict`. It should **load** the generated dataset and **report** (placeholder) the count of records per benchmark category (e.g., “MMLU‑style”, “HumanEval‑style”). No actual evaluation needed now; just the scaffolding.
+
+9. **Licensing & provenance** – every generated row must embed the `license` column (`CC‑BY‑4.0` for now). Include a top‑level `LICENSE` file (Apache‑2.0) and a `NOTICE.md` that explains that the data is synthetic and can be used freely.
+
+10. **Performance & safety** – the generator must:
+    - Respect a **global CPU‑memory budget** passed via `--max-memory-gb`. If a worker process would exceed the budget, throttle it (simple sleep‑back‑off is fine).
+    - Log progress every **10 k** records (`logging.INFO`), and emit warnings on API rate‑limit errors.
+    - Be **interrupt‑resumable**: if the process receives SIGINT, it should finish the current batch, close files, and exit gracefully. On restart, it should read `manifest.json` and **skip** already‑generated rows.
+
+11. **Testing** – generate a **pytest** suite (`tests/`) that covers:
+    - Correct parsing of `token_distribution.yml`.
+    - Distribution sampling: for a given tier, after generating 10 k records, the observed token‑length histogram is within **±2 %** of the target.
+    - File‑writer produces a valid Parquet file readable with `pyarrow.dataset`.
+    - CLI arguments are correctly validated.
+
+12. **Project scaffolding** – Use **Poetry** for dependency management (`pyproject.toml`). Include:
+    - `lightning_synth/` (core package)
+    - `scripts/` (binary entrypoint `generate.py` that invokes `lightning_synth.cli.main`)
+    - `configs/` (YAML files described above)
+    - `README.md` with usage examples and a “quick‑start” section.
+    - `Dockerfile` that builds a minimal runtime image (Python 3.11‑slim) exposing the CLI.
+    - GitHub Action workflow `.github/workflows/ci.yml` that runs the tests on Ubuntu latest.
+
+### Deliverable format
+The response should be a **single multi‑file code dump** (separated by `--- filename: <path> ---` blocks) containing:
+
+- `pyproject.toml`
+- `lightning_synth/__init__.py`
+- `lightning_synth/schema.py`
+- `lightning_synth/config.py`
+- `lightning_synth/generator.py`
+- `lightning_synth/backend/openai.py`
+- `lightning_synth/backend/hf.py`
+- `lightning_synth/cli.py`
+- `lightning_synth/writer.py`
+- `lightning_synth/benchmarks/__init__.py`
+- `tests/test_config.py`
+- `tests/test_distribution.py`
+- `tests/test_writer.py`
+- `configs/token_distribution.yml`
+- `configs/layers.yml`
+- `Dockerfile`
+- `README.md`
+- `LICENSE`
+- `NOTICE.md`
+- `.github/workflows/ci.yml`
+
+**All functions** should contain **docstrings** and **TODO comments** where the actual LLM call or fine‑tuned prompt needs to be injected later.
+
+--- End of refined prompt. ````
+
+Paste the block above into Cursor (or any LLM‑driven IDE). Cursor will:
+
+1. Create the folder hierarchy.  
+2. Populate each file with plausible starter code, type hints, and the required `TODO`s.  
+3. Generate a `pyproject.toml` with dependencies (`openai`, `transformers`, `datasets`, `pyarrow`, `dolma`, `tqdm`, `pydantic`, `pytest`, `click`).  
+4. Scaffold the CLI, configuration loader, and a parallel worker pool (via `concurrent.futures.ProcessPoolExecutor`).  
+
+You will then just need to:
+- Fill in the actual prompts that drive the COT generation for each `cot_id`.  
+- Add any credentials (OpenAI API key, HuggingFace token) to a `.env` file (the helper will read it).  
+- Run the quick‑start benchmark test (`poetry run lightning-synth generate …`).  
+
+---
+
+## 3️⃣ Architecture Overview & Minimal Code Sketch
+
+Below is a **high‑level diagram** followed by key implementation snippets. This complements the generated scaffold and helps you understand the moving parts.
+
+```
+┌─────────────────────┐   ┌─────────────────────┐   ┌─────────────────────┐
+│   CLI (click/arg)   │──▶│   Orchestrator      │──▶│   Worker Pool       │
+│   lightning-synth   │   │   lightning_synth   │   │   (ProcessPool)     │
+└─────────────────────┘   │   .generate()       │   └─────────┬───────────┘
+                          └───────┬─────────────┘             │
+                                  │                         │
+                     ┌────────────▼─────────────┐   ┌───────▼───────┐
+                     │   GeneratorBackend      │   │   Writer      │
+                     │   (OpenAI / HF)         │   │   Parquet/Dolma│
+                     └────────────┬─────────────┘   └───────────────┘
+                                  │
+                     ┌────────────▼─────────────┐
+                     │   Prompt Builder          │
+                     │   (COT‑style templates)   │
+                     └──────────────────────────┘
+```
+
+### 3.1 `pyproject.toml` (Poetry)
+
+```toml
+[tool.poetry]
+name = "lightning-synth"
+version = "0.1.0"
+description = "Synthetic data generator for the Lightning LLM"
+authors = ["Your Name <you@example.com>"]
+license = "Apache-2.0"
+readme = "README.md"
+packages = [{ include = "lightning_synth" }]
+
+[tool.poetry.dependencies]
+python = "^3.11"
+click = "^8.1"
+pydantic = "^2.5"
+pyarrow = "^15.0"
+datasets = "^2.18"
+tqdm = "^4.66"
+openai = "^1.23"
+transformers = "^4.40"
+dolma = "^0.5"            # optional: pip install dolma
+python-dotenv = "^1.0"
+
+[tool.poetry.dev-dependencies]
+pytest = "^8.2"
+pytest-cov = "^5.0"
+ruff = "^0.4"
+black = "^24.4"
+
+[build-system]
+requires = ["poetry-core"]
+build-backend = "poetry.core.masonry.api"
+```
+
+### 3.2 Core Schema (`schema.py`)
+
+```python
+# lightning_synth/schema.py
+from __future__ import annotations
+import uuid
+from datetime import datetime, timezone
+from typing import Literal, TypedDict
+
+ModelSize = Literal["1B", "3B", "8B", "70B"]
+Language = Literal[
+    "en",
+    "hi",
+    "ta",
+    "te",
+    "kn",
+    "bn",
+    "pa",
+    "mr",
+    "ml",
+    "ur",
+    "as",
+    "gu",
+    "rj",
+]
+LayerID = Literal[
+    # Foundation
+    "FND-LEX-HI",
+    "FND-LEX-TA",
+    "FND-LEX-TE",
+    "FND-LEX-KN",
+    "FND-LEX-BN",
+    "FND-LEX-PA",
+    "FND-SEM",
+    "FND-MORPH",
+    # Reasoning
+    "RSN-MATH-ADV",
+    "RSN-PHYSICS",
+    "RSN-CHEMISTRY",
+    "RSN-BIOLOGY",
+    "RSN-LEGAL",
+    "RSN-ETHICS",
+    "RSN-LOGIC",
+    "RSN-CAUSAL",
+    # Generation
+    "GEN-SUMM",
+    "GEN-PARA",
+    "GEN-CREATIVE",
+    # Applied
+    "APP-CODE",
+    "APP-LAW",
+    "APP-POLITICS",
+    "APP-NEWS",
+    "APP-SCIENCE",
+    "APP-RAG",
+    "APP-TRANSLATE",
+]
+
+TokenLength = Literal[1024, 2048, 4096, 8192, 16384, 32768]
+
+
+class Record(TypedDict):
+    id: str
+    model_size: ModelSize
+    language: Language
+    domain: str
+    cot_id: LayerID
+    cot_style: str
+    text: str
+    token_len: int
+    source: Literal["synthetic", "seeded"]
+    license: str
+    timestamp: str  # ISO‑8601 UTC
+```
+
+### 3.3 Configuration Loading (`config.py`)
+
+```python
+# lightning_synth/config.py
+import yaml
+from pathlib import Path
+from typing import Dict, Any
+from pydantic import BaseModel, Field, validator
+
+
+class TokenDist(BaseModel):
+    """Mapping from token length (int) → probability (float)."""
+
+    distribution: Dict[int, float]
+
+    @validator("distribution")
+    def probs_sum_to_one(cls, v):
+        total = sum(v.values())
+        if not (0.99 <= total <= 1.01):
+            raise ValueError(f"Probabilities sum to {total:.2f}, expected ≈1.0")
+        return v
+
+
+class GlobalConfig(BaseModel):
+    token_distribution: Dict[str, TokenDist] = Field(..., alias="token_distribution")
+    layers: Dict[str, Any]  # raw dict; will be parsed later
+
+    @classmethod
+    def from_yaml(cls, path: Path) -> "GlobalConfig":
+        raw = yaml.safe_load(path.read_text())
+        # Convert token distribution to TokenDist objects
+        token_dist = {
+            size: TokenDist(distribution={int(k): float(v) for k, v in d.items()})
+            for size, d in raw["token_distribution"].items()
+        }
+        return cls(token_distribution=token_dist, layers=raw["layers"])
+
+
+def load_config() -> GlobalConfig:
+    config_dir = Path(__file__).parent.parent / "configs"
+    return GlobalConfig.from_yaml(config_dir / "global_config.yml")
+```
+
+**`configs/global_config.yml`** (the file generated by the prompt):
+
+```yaml
+token_distribution:
+  1B:
+    1024: 0.25
+    2048: 0.30
+    4096: 0.45
+  3B:
+    1024: 0.15
+    2048: 0.25
+    4096: 0.50
+    8192: 0.10
+  8B:
+    1024: 0.10
+    2048: 0.15
+    4096: 0.55
+    8192: 0.20
+  70B:
+    2048: 0.05
+    4096: 0.45
+    8192: 0.30
+    16384: 0.15
+    32768: 0.05
+layers:
+  foundation:
+    - id: FND-LEX-HI
+      name: Hindi Lexical & Syntactic
+      languages: [hi, en]
+      cot_style: linguistic_parse
+    - id: FND-LEX-TA
+      name: Tamil Lexical & Syntactic
+      languages: [ta, en]
+      cot_style: linguistic_parse
+    # … (rest omitted for brevity)
+  reasoning:
+    - id: RSN-MATH-ADV
+      name: Advanced Mathematics
+      domains: [Math]
+      cot_style: step_by_step_math
+    # …
+  generation:
+    - id: GEN-SUMM
+      name: Abstractive Summarization
+      categories: [Gen]
+      cot_style: compression_trace
+    # …
+  applied:
+    - id: APP-CODE
+      name: Code Gen & Debugging
+      domains: [Code]
+      cot_style: code_reasoning
+    # …
+```
+
+### 3.4 Prompt Builder (simplified)
+
+```python
+# lightning_synth/prompt_builder.py
+from random import choice, random
+from typing import Tuple
+from .config import load_config
+from .schema import Language, ModelSize, LayerID
+
+_cfg = load_config()
+
+
+def sample_token_len(model_size: ModelSize) -> int:
+    """Return a token length according to the probability distribution."""
+    dist = _cfg.token_distribution[model_size].distribution
+    lengths, probs = zip(*dist.items())
+    # simple roulette-wheel using random()
+    r = random()
+    cum = 0.0
+    for l, p in zip(lengths, probs):
+        cum += p
+        if r <= cum:
+            return l
+    # fallback (should never hit)
+    return lengths[-1]
+
+
+def sample_layer(language: Language) -> Tuple[LayerID, str]:
+    """Return a random (cot_id, cot_style) that is valid for the language."""
+    # Flatten all layers that declare the language (or None = universal)
+    candidates = []
+    for layer_cat in _cfg.layers.values():
+        for entry in layer_cat:
+            langs = entry.get("languages", [])
+            # If the layer lists no languages it’s universal.
+            if not langs or language in langs:
+                candidates.append((entry["id"], entry["cot_style"]))
+    return choice(candidates)
+
+
+def build_prompt(
+    language: Language,
+    model_size: ModelSize,
+    token_len: int,
+) -> str:
+    """
+    Assemble a prompt that asks the backend to produce a COT paragraph of exactly `token_len` tokens.
+    The prompt may include style hints (e.g., "Provide a step‑by‑step reasoning").
+    """
+    cot_id, cot_style = sample_layer(language)
+
+    # A very minimal placeholder. You will replace this with a richer template.
+    tmpl = (
+        "You are a multilingual assistant. Generate a {cot_style} response in {language}."
+        " The response must be exactly {token_len} tokens long."
+        " Use the style labelled as {cot_id}."
+    )
+    return tmpl.format(
+        cot_style=cot_style, language=language, token_len=token_len, cot_id=cot_id
+    )
+```
+
+### 3.5 Backend Interface
+
+```python
+# lightning_synth/backend/__init__.py
+from abc import ABC, abstractmethod
+from typing import List, Dict
+
+class GeneratorBackend(ABC):
+    @abstractmethod
+    def generate(self, prompts: List[str]) -> List[str]:
+        """Given a list of prompts, return the generated texts in the same order."""
+        ...
+
+# concrete implementations will be in openai.py and hf.py
+```
+
+```python
+# lightning_synth/backend/openai.py
+import os
+from typing import List
+import openai
+from . import GeneratorBackend
+from dotenv import load_dotenv
+
+load_dotenv()  # reads .env for OPENAI_API_KEY
+
+class OpenAIBridge(GeneratorBackend):
+    def __init__(self, model: str = "gpt-4o-mini"):
+        self.model = model
+
+    def generate(self, prompts: List[str]) -> List[str]:
+        responses = []
+        for prompt in prompts:
+            chat = [
+                {"role": "system", "content": "You are a helpful assistant."},
+                {"role": "user", "content": prompt},
+            ]
+            resp = openai.ChatCompletion.create(
+                model=self.model,
+                messages=chat,
+                temperature=0.7,
+                max_tokens=8192,  # large enough; truncate later if needed
+            )
+            responses.append(resp.choices[0].message.content.strip())
+        return responses
+```
+
+```python
+# lightning_synth/backend/hf.py
+from typing import List
+from transformers import pipeline, AutoTokenizer, AutoModelForCausalLM
+from . import GeneratorBackend
+
+class HFBridge(GeneratorBackend):
+    def __init__(self, model_name: str = "mistralai/Mistral-7B-Instruct-v0.3", device: str = "cpu"):
+        self.tokenizer = AutoTokenizer.from_pretrained(model_name)
+        self.generator = pipeline(
+            "text-generation",
+            model=model_name,
+            tokenizer=self.tokenizer,
+            device=0 if device.startswith("cuda") else -1,
+            max_new_tokens=8192,
+            temperature=0.7,
+        )
+
+    def generate(self, prompts: List[str]) -> List[str]:
+        # HF pipelines accept a batch; we use it for speed.
+        results = self.generator(prompts, do_sample=True, top_p=0.95)
+        return [r["generated_text"].strip() for r in results]
+```
+
+### 3.6 Writer Module (Parquet + Dolma)
+
+```python
+# lightning_synth/writer.py
+import pyarrow as pa
+import pyarrow.parquet as pq
+from pathlib import Path
+import json
+import hashlib
+from .schema import Record
+
+class ParquetWriter:
+    """
+    Writes records in batches of N (default 50) to a single Parquet file.
+    Supports appending across processes via a simple lock file.
+    """
+
+    def __init__(self, out_dir: Path, batch_size: int = 50):
+        self.out_dir = out_dir
+        self.batch_size = batch_size
+        self.buffer: list[Record] = []
+        self.file_counter = 0
+        self.schema = pa.schema(
+            [
+                ("id", pa.string()),
+                ("model_size", pa.string()),
+                ("language", pa.string()),
+                ("domain", pa.string()),
+                ("cot_id", pa.string()),
+                ("cot_style", pa.string()),
+                ("text", pa.large_string()),
+                ("token_len", pa.int32()),
+                ("source", pa.string()),
+                ("license", pa.string()),
+                ("timestamp", pa.timestamp("us")),
+            ]
+        )
+        self.out_dir.mkdir(parents=True, exist_ok=True)
+
+    def _flush(self):
+        if not self.buffer:
+            return
+        table = pa.Table.from_pylist(self.buffer, schema=self.schema)
+        part_path = self.out_dir / f"part-{self.file_counter:05d}.parquet"
+        pq.write_table(table, part_path, compression="zstd")
+        # Update manifest
+        self._update_manifest(part_path, len(self.buffer))
+        self.file_counter += 1
+        self.buffer.clear()
+
+    def _update_manifest(self, part_path: Path, row_cnt: int):
+        manifest_path = self.out_dir / "manifest.json"
+        if manifest_path.exists():
+            manifest = json.loads(manifest_path.read_text())
+        else:
+            manifest = {"parts": []}
+        # Compute checksum (SHA256) for integrity
+        checksum = hashlib.sha256(part_path.read_bytes()).hexdigest()
+        manifest["parts"].append(
+            {
+                "filename": part_path.name,
+                "rows": row_cnt,
+                "checksum": checksum,
+            }
+        )
+        manifest_path.write_text(json.dumps(manifest, indent=2))
+
+    def add(self, record: Record):
+        self.buffer.append(record)
+        if len(self.buffer) >= self.batch_size:
+            self._flush()
+
+    def close(self):
+        self._flush()
+```
+
+If the user opts for **Dolma**, we can subclass `ParquetWriter` and use `dolma.writer.DolmaDatasetWriter`. The prompt scaffold will create a stub for that.
+
+### 3.7 Orchestrator & CLI (`cli.py`)
+
+```python
+# lightning_synth/cli.py
+import click
+import sys
+from pathlib import Path
+import multiprocessing as mp
+import uuid
+from datetime import datetime, timezone
+from tqdm import tqdm
+
+from .generator import SyntheticGenerator
+from .writer import ParquetWriter
+from .config import load_config
+from .schema import ModelSize, Language
+
+@click.command()
+@click.option("--model-size", type=click.Choice(["1B", "3B", "8B", "70B"]), required=True)
+@click.option("--rows", type=int, required=True, help="Number of synthetic rows to produce.")
+@click.option("--output-dir", type=click.Path(file_okay=False, path_type=Path), required=True)
+@click.option("--format", type=click.Choice(["parquet", "dolma", "csv"]), default="parquet")
+@click.option("--backend", type=click.Choice(["openai", "hf"]), default="openai")
+@click.option("--max-concurrent", type=int, default=mp.cpu_count())
+@click.option("--seed", type=int, default=None)
+def main(
+    model_size: ModelSize,
+    rows: int,
+    output_dir: Path,
+    format: str,
+    backend: str,
+    max_concurrent: int,
+    seed: int,
+):
+    """
+    Entry‑point for synthetic data generation.
+    """
+    # Setup
+    if seed is not None:
+        import random, numpy as np
+
+        random.seed(seed)
+        np.random.seed(seed)
+
+    cfg = load_config()
+    gen = SyntheticGenerator(model_size=model_size, backend=backend)
+
+    if format == "parquet":
+        writer = ParquetWriter(output_dir, batch_size=50)
+    else:
+        raise NotImplementedError(f"{format} writer not yet implemented.")
+
+    # Build the work queue
+    def make_task(_):
+        # Randomly pick language (uniform) from the allowed set
+        language: Language = random.choice(
+            [
+                "en",
+                "hi",
+                "ta",
+                "te",
+                "kn",
+                "bn",
+                "pa",
+                "mr",
+                "ml",
+                "ur",
+                "as",
+                "gu",
+                "rj",
+            ]
+        )
+        token_len = gen.sample_token_len()
+        prompt = gen.build_prompt(language=language, token_len=token_len)
+        return {
+            "language": language,
+            "token_len": token_len,
+            "prompt": prompt,
+        }
+
+    # Use a simple for‑loop with tqdm; heavy lifting to multiprocessing pool
+    with mp.Pool(max_concurrent) as pool:
+        # Prepare a lazy generator of tasks
+        tasks = (make_task(i) for i in range(rows))
+        # Map async: each worker generates text for its batch of prompts
+        batch_size = 10  # produce in small batches to reduce memory pressure
+        pbar = tqdm(total=rows, desc="Generating")
+        while True:
+            batch = list(itertools.islice(tasks, batch_size))
+            if not batch:
+                break
+            prompts = [t["prompt"] for t in batch]
+            # Generate the texts
+            outputs = pool.apply(gen.generate_batch, (prompts,))
+            for rec, out in zip(batch, outputs):
+                record = {
+                    "id": str(uuid.uuid4()),
+                    "model_size": model_size,
+                    "language": rec["language"],
+                    "domain": "synthetic",  # placeholder – could be derived from cot_id
+                    "cot_id": rec["prompt"].split("style as ")[-1].split(".")[0],  # naive
+                    "cot_style": "TODO",  # could be parsed from prompt builder
+                    "text": out,
+                    "token_len": rec["token_len"],
+                    "source": "synthetic",
+                    "license": "CC-BY-4.0",
+                    "timestamp": datetime.now(timezone.utc).isoformat(),
+                }
+                writer.add(record)
+                pbar.update(1)
+        pbar.close()
+    writer.close()
+    click.echo(f"✅ Finished! Data written to {output_dir}")
+
+
+if __name__ == "__main__":
+    # Allows `python -m lightning_synth.cli ...`
+    main()
+```
+
+> **Note** – The above CLI is **conceptual**; the `SyntheticGenerator` class (next) abstracts token‑length sampling and prompt creation. Cursor will fill the missing tiny details (`import random`, `itertools`, etc.) after generating the scaffold.
+
+### 3.8 SyntheticGenerator Wrapper
+
+```python
+# lightning_synth/generator.py
+import random
+from .backend.openai import OpenAIBridge
+from .backend.hf import HFBridge
+from .prompt_builder import sample_token_len, build_prompt
+from .config import load_config
+from .schema import ModelSize
+
+_cfg = load_config()
+
+
+class SyntheticGenerator:
+    def __init__(self, model_size: ModelSize, backend: str = "openai"):
+        self.model_size = model_size
+        if backend == "openai":
+            self.backend = OpenAIBridge()
+        elif backend == "hf":
+            self.backend = HFBridge()
+        else:
+            raise ValueError(f"Unsupported backend: {backend}")
+
+    def sample_token_len(self) -> int:
+        return sample_token_len(self.model_size)
+
+    def build_prompt(self, language: str, token_len: int) -> str:
+        return build_prompt(language=language, model_size=self.model_size, token_len=token_len)
+
+    def generate_batch(self, prompts: list[str]) -> list[str]:
+        """Thin wrapper to allow use in multiprocessing pool."""
+        return self.backend.generate(prompts)
+```
+
+### 3.9 Benchmarks Stub
+
+```python
+# lightning_synth/benchmarks/__init__.py
+def evaluate(dataset_path):
+    """
+    Placeholder: Load the dataset and compute benchmark coverage.
+    Real evaluation pipelines (MMLU, HumanEval, etc.) can be plugged here.
+    Returns a dict like:
+        {"MMLU": {"accuracy": 0.73}, "HumanEval": {"pass@1": 0.45}, …}
+    """
+    # Example pseudo‑code
+    # ds = datasets.load_dataset("parquet", data_files=glob.glob(f"{dataset_path}/*.parquet"))
+    # ...
+    raise NotImplementedError("Benchmarks evaluation not yet implemented.")
+```
+
+### 3.10 Tests (example)
+
+```python
+# tests/test_distribution.py
+import pytest
+from lightning_synth.generator import SyntheticGenerator
+from lightning_synth.config import load_config
+
+@pytest.fixture(scope="module")
+def gen():
+    return SyntheticGenerator(model_size="1B", backend="openai")
+
+def test_token_len_distribution(gen, monkeypatch):
+    # Simulate 10000 samples and verify histogram close to spec.
+    from collections import Counter
+    cnt = Counter()
+    N = 10000
+    for _ in range(N):
+        cnt[gen.sample_token_len()] += 1
+
+    cfg = load_config()
+    probs = cfg.token_distribution["1B"].distribution
+    for length, prob in probs.items():
+        observed = cnt[length] / N
+        assert abs(observed - prob) < 0.02, f"{length} observed {observed:.3f}, expected {prob}"
+```
+
+Similar tests for writer (`test_writer.py`), CLI argument validation (`test_cli.py`), and backend stub behavior (`test_backend_mock.py`).
+
+### 3.11 Dockerfile (quick‑run)
+
+```Dockerfile
+# Use official python slim image
+FROM python:3.11-slim
+
+# Install OS dependencies (git, curl, etc.)
+RUN apt-get update && apt-get install -y --no-install-recommends gcc && rm -rf /var/lib/apt/lists/*
+
+# Create a non‑root user
+RUN useradd -m appuser
+WORKDIR /app
+COPY pyproject.toml poetry.lock ./
+RUN pip install poetry && poetry install --no-root --only main
+
+# Copy source code
+COPY lightning_synth ./lightning_synth
+COPY scripts ./scripts
+COPY configs ./configs
+COPY entrypoint.sh .
+RUN chmod +x entrypoint.sh
+
+USER appuser
+ENTRYPOINT ["./entrypoint.sh"]
+```
+
+`entrypoint.sh` can parse env vars and call the CLI:
+
+```bash
+#!/usr/bin/env bash
+set -e
+exec poetry run lightning-synth "$@"
+```
+
+### 3.12 CI Workflow (`.github/workflows/ci.yml`)
+
+```yaml
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        python-version: ["3.11"]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+      - name: Install Poetry
+        run: curl -sSL https://install.python-poetry.org | python3 -
+      - name: Install dependencies
+        run: poetry install --only main --no-root
+      - name: Run tests
+        run: poetry run pytest -vv --cov=lightning_synth
+      - name: Upload coverage
+        uses: actions/upload-artifact@v4
+        with:
+          name: coverage-report
+          path: htmlcov/
+```
+
+---
+
+## 4️⃣ Best‑Practice Recommendations
+
+| Area | Recommendation |
+|------|----------------|
+| **Dependency Management** | Use **Poetry** (already in scaffold). Pin versions (e.g., `openai>=1.0,<2.0`). Add optional extras for `dolma` because it pulls heavyweight dependencies. |
+| **Configuration** | Store all mutable knobs in YAML (`configs/*.yml`). Load them via `pydantic` for validation (as shown). |
+| **Parallelism** | `ProcessPoolExecutor` is safe for CPU‑bound workloads. For GPU‑backed HF models you might want a **Ray** or **torch.multiprocessing** with a device‑queue; keep it optional. |
+| **Rate‑limit handling** | Wrap OpenAI calls in `tenacity` retry with exponential back‑off. |
+| **Token‑length control** | Most LLM APIs accept a *max* token count, not an exact count. Implement post‑generation trimming (e.g., truncate to exact token count using the tokenizer). |
+| **Checkpoint / Resume** | The `manifest.json` + part files allow you to resume by reading the manifest and skipping already‑written parts. CLI can expose `--resume` flag. |
+| **Logging** | Use `structlog` for JSON‑logs (easier to ingest into observability tools). |
+| **Testing** | Write **property‑based tests** (hypothesis) for distribution, language coverage, and length constraints. |
+| **Documentation** | Auto‑generate API docs via `mkdocstrings` and host on GitHub Pages. |
+| **Security** | Do not commit API keys. Add `.env.example` and enforce `.env` loading via `python-dotenv`. |
+| **Data Licensing** | The placeholder license is `CC‑BY‑4.0`. If you later seed from external corpora (Wikipedia, Project Gutenberg), annotate each row with its source/license. |
+| **Benchmark Integration** | Consider creating a separate repo (`lightning-bench`) that pulls the synthetic dataset via a Data‑Version‑Control tool (DVC) and runs the benchmark suites. |
+| **Scaling to 30‑40 B rows** | A single VM cannot hold that much data comfortably. **Design for sharding**: every worker writes to its own sub‑directory (`output_dir/part-00.../`). At the end you can optionally merge with `pyarrow.dataset`. Use **distributed storage** (S3, GCS) and stream directly via `s3fs`. |
+| **Memory Budget** | Expose `--max-memory-gb`. The writer flushes after every *N* rows (configurable). Use `psutil` to monitor process memory and throttle the pool size dynamically if needed. |
+| **Extensibility** | The `LayerID` table can be extended later. Keep the **layer config** separate from the code so domain experts can add new layers without a PR. |
+| **Testing of Exact Token Length** | Write a unit test that tokenizes the generated text (using the same tokenizer used for the backend) and asserts the length matches the desired **target** (allow ±1 token). |
+| **Random Seed Reproducibility** | Store the seed value in the manifest, and also record the `temperature` and `top_p` used. |
+| **Error‑handling** | If a generation call fails, fallback to a **simple filler** (e.g., “[GENERATION FAILED]”) and log the failure; continue the pipeline. |
+| **Observability** | Emit metrics (rows generated, avg latency, failure count) to Prometheus or just log them periodically. |
+| **CI for Lint & Format** | Add `ruff`/`black` checks in CI, plus type‑checking (`mypy`). |
+| **Versioning** | Tag the repository with semantic versions (`v0.1.0`) every time the schema or distribution changes. |
+| **Deliverable Packaging** | Provide a `wheel` (`python -m build`) and a Docker image (`docker build -t lightning-synth:latest .`). |
+| **User‑Facing Docs** | In the `README.md` explain: *Why synthetic data?*; list supported languages; show a small example CLI run; explain how to add a new domain/layer. |
+| **Future‑Proofing** | The architecture is modular (backend, writer, prompt builder). When you later replace the LLM (e.g., a custom fine‑tuned model), you simply add a new backend implementation. |
+
+---
+
+## 5️⃣ Next Steps for You
+
+1. **Copy the refined prompt** (Section 2) into Cursor’s “New File” window.  
+   - Make sure you set the cursor model to **GPT‑4‑o** (or the most capable you have) to get a full multi‑file scaffold.  
+
+2. **Run the generated code**:  
+   ```bash
+   poetry install   # installs dependencies
+   poetry run lightning-synth generate \
+       --model-size 1B \
+       --rows 1000 \
+       --output-dir ./data/1b \
+       --backend openai \
+       --format parquet
+   ```  
+   The first run will likely fail at the OpenAI call (no API key). Follow the TODOs in the generated code to add your key (via `.env`).  
+
+3. **Iterate on the TODOs**:  
+   - Insert **real prompts** for each `cot_id` (you can use the层 tables in `configs/layers.yml` as a source).  
+   - Fine‑tune token‑length enforcement (truncate / regenerate when out‑of‑range).  
+   - Implement the **Dolma writer** if you need that format.  
+
+4. **Validate the distribution**: run the test `pytest tests/test_distribution.py`. If it fails, adjust the `sample_token_len` logic (e.g., cumulative probabilities).  
+
+5. **Scale up**: once the 1 B model generator works, incrementally test larger token‑length specs (8 k, 16 k, 32 k). For very large contexts you may need to **chunk generation** (generate in 4 k chunks and concatenate).  
+
+6. **Add Benchmark Hooks**: plug your real benchmark harnesses under `lightning_synth/benchmarks/`.  
+
+7. **Deploy**: create a Docker image, push to a registry, and run the generator on a cloud VM with enough storage (or directly on an S3 bucket). Use the `--max-concurrent` flag to respect the machine’s CPU/GPU limits.  
+
+8. **CI/CD**: Enable the GitHub Actions workflow; make sure the tests pass on every PR (lint → unit tests → packaging).  
+
+9. **Documentation**: Flesh out `README.md` with a quick‑start guide, licensing notes, and a “how to add a new language or domain” section.  
+
+10. **Version‑control Data**: If you reach billions of rows, consider using **DVC** or **LakeFS** to version the dataset shards and attach them to the repo for reproducibility.
+
+---
+
+## 6️⃣ TL;DR Checklist (Paste into a README if you like)
+
+```
+[ ] Copy the refined prompt into Cursor → generate scaffold
+[ ] Add .env with OPENAI_API_KEY (or HuggingFace token)
+[ ] Fill in real prompts for each COT style in configs/
+[ ] Run a small sanity‑check (rows=100) → verify token length, language balance
+[ ] Run pytest → confirm distribution & writer work
+[ ] Scale up to target rows (e.g., 30 B) using cloud VM / S3 bucket
+[ ] Implement Dolma writer if needed
+[ ] Add benchmark evaluation stubs
+[ ] Build Docker image → test container run
+[ ] Push to GitHub, enable CI
+[ ] Document everything in README
+```
+
+---
+
+### 🎉 You’re ready!  
+
+The refined prompt will give you a **well‑structured, testable Python package** that meets every bullet point you listed, while keeping the codebase modular, maintainable, and ready for production‑scale synthetic data generation.  
+
+Happy coding, and let me know if you need deeper help on any of the modules (prompt engineering, scaling to 30 B rows, or hooking up the benchmark suites). 🚀

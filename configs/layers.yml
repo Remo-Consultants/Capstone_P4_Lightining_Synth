@@ -1,0 +1,114 @@
+# Domain / Layer taxonomy: Foundation, Reasoning, Generation, Applied.
+# Generator picks cot_id uniformly from the union of all layers (unless overridden).
+
+foundation:
+  - id: FND-LEX-HI
+    name: Hindi Lexical & Syntactic
+    languages: [hi, en]
+    cot_style: linguistic_parse
+  - id: FND-LEX-TA
+    name: Tamil Lexical & Syntactic
+    languages: [ta, en]
+    cot_style: linguistic_parse
+  - id: FND-LEX-TE
+    name: Telugu Lexical & Syntactic
+    languages: [te, en]
+    cot_style: linguistic_parse
+  - id: FND-LEX-KN
+    name: Kannada Lexical & Syntactic
+    languages: [kn, en]
+    cot_style: linguistic_parse
+  - id: FND-LEX-BN
+    name: Bengali Lexical & Syntactic
+    languages: [bn, en]
+    cot_style: linguistic_parse
+  - id: FND-LEX-PA
+    name: Punjabi Lexical & Syntactic
+    languages: [pa, en]
+    cot_style: linguistic_parse
+  - id: FND-SEM
+    name: Semantic Understanding
+    languages: []  # Multilingual
+    cot_style: semantic_chain
+  - id: FND-MORPH
+    name: Morphological Analysis
+    languages: []
+    cot_style: linguistic_parse
+
+reasoning:
+  - id: RSN-MATH-ADV
+    name: Advanced Mathematics
+    domains: [Math]
+    cot_style: step_by_step_math
+  - id: RSN-PHYSICS
+    name: Physics Reasoning
+    domains: [Science]
+    cot_style: scientific_method
+  - id: RSN-CHEMISTRY
+    name: Chemistry Reasoning
+    domains: [Science]
+    cot_style: scientific_method
+  - id: RSN-BIOLOGY
+    name: Biology Reasoning
+    domains: [Science]
+    cot_style: scientific_method
+  - id: RSN-LEGAL
+    name: Legal Reasoning
+    domains: [Law]
+    cot_style: legal_analysis
+  - id: RSN-ETHICS
+    name: Ethical Reasoning
+    domains: [Ethics]
+    cot_style: ethical_framework
+  - id: RSN-LOGIC
+    name: Logical Deduction
+    domains: [Logic]
+    cot_style: deductive_chain
+  - id: RSN-CAUSAL
+    name: Causal Reasoning
+    domains: [Logic]
+    cot_style: causal_graph
+
+generation:
+  - id: GEN-SUMM
+    name: Abstractive Summarization
+    categories: [Gen]
+    cot_style: compression_trace
+  - id: GEN-PARA
+    name: Paraphrase Generation
+    categories: [Gen]
+    cot_style: rewrite_trace
+  - id: GEN-CREATIVE
+    name: Creative Writing
+    categories: [Gen]
+    cot_style: narrative_plan
+
+applied:
+  - id: APP-CODE
+    name: Code Gen & Debugging
+    domains: [Code]
+    cot_style: code_reasoning
+  - id: APP-LAW
+    name: Legal Doc Analysis
+    domains: [Law]
+    cot_style: legal_analysis
+  - id: APP-POLITICS
+    name: Political Analysis
+    domains: [Social]
+    cot_style: analytical_reasoning
+  - id: APP-NEWS
+    name: Fact-Checking
+    domains: [Social]
+    cot_style: evidence_chain
+  - id: APP-SCIENCE
+    name: Sci-Lit Analysis
+    domains: [STEM]
+    cot_style: analytical_reasoning
+  - id: APP-RAG
+    name: Grounded Retrieval
+    domains: [RAG]
+    cot_style: retrieval_reason
+  - id: APP-TRANSLATE
+    name: Translation
+    domains: [Multi]
+    cot_style: alignment_trace
